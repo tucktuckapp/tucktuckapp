@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "staging": "ID_PROYECTO_FIREBASE_STAGING",
+    "production": "ID_PROYECTO_FIREBASE_PROD"
+  }
+}

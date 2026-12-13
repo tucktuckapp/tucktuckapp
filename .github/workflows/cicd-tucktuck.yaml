@@ -1,0 +1,214 @@
+name: TuckTuckApp CI/CD (SAST + Seguridad + Pruebas + Firebase)
+
+on:
+  pull_request:
+    branches: [main, staging]
+  push:
+    branches: [main, staging]
+  workflow_dispatch:
+    inputs:
+      deploy_all:
+        description: "Forzar despliegue de todos los modulos"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  # ------------------------------------------------------------------
+  # 1. DETECCIÓN DE MÓDULOS MODIFICADOS
+  # ------------------------------------------------------------------
+  detect-changes:
+    name: Detectar modulos modificados
+    runs-on: ubuntu-latest
+    outputs:
+      web_pasajero: ${{ steps.filter.outputs.web_pasajero }}
+      web_conductor: ${{ steps.filter.outputs.web_conductor }}
+      functions: ${{ steps.filter.outputs.functions }}
+      rules: ${{ steps.filter.outputs.rules }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            web_pasajero:
+              - 'apps/web-pasajero/**'
+            web_conductor:
+              - 'apps/web-conductor/**'
+            functions:
+              - 'functions/**'
+            rules:
+              - 'firestore.rules'
+              - 'firebase.json'
+
+  # ------------------------------------------------------------------
+  # 2. ESCANEO DE SECRETOS EN COMMITS (GITLEAKS)
+  # ------------------------------------------------------------------
+  secret-scan:
+    name: Escaneo de secretos (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ejecutar Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ------------------------------------------------------------------
+  # 3. ESCANEO DE CÓDIGO ESTÁTICO SAST (GITHUB CODEQL)
+  # ------------------------------------------------------------------
+  codeql-scan:
+    name: Escaneo de codigo SAST (CodeQL)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Inicializar CodeQL (JavaScript / TypeScript)
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+
+      - name: Compilacion automatica para analisis
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Ejecutar analisis CodeQL y subir resultados
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:javascript-typescript"
+
+  # ------------------------------------------------------------------
+  # 4. LINT, PRUEBAS UNITARIAS Y AUDITORÍA DE DEPENDENCIAS POR MÓDULO
+  # ------------------------------------------------------------------
+  test-and-audit:
+    name: Pruebas unitarias y vulnerabilidades
+    needs: detect-changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Validar Web Pasajero (Lint + Tests + Audit + Build)
+        if: ${{ needs.detect-changes.outputs.web_pasajero == 'true' || inputs.deploy_all }}
+        working-directory: apps/web-pasajero
+        run: |
+          npm ci
+          npm run lint --if-present
+          npm test -- --watchAll=false
+          npm audit --audit-level=high
+          npm run build
+
+      - name: Validar Web Conductor (Lint + Tests + Audit + Build)
+        if: ${{ needs.detect-changes.outputs.web_conductor == 'true' || inputs.deploy_all }}
+        working-directory: apps/web-conductor
+        run: |
+          npm ci
+          npm run lint --if-present
+          npm test -- --watchAll=false
+          npm audit --audit-level=high
+          npm run build
+
+      - name: Validar Cloud Functions (Lint + Tests + Audit + Build)
+        if: ${{ needs.detect-changes.outputs.functions == 'true' || inputs.deploy_all }}
+        working-directory: functions
+        run: |
+          npm ci
+          npm run lint --if-present
+          npm test
+          npm audit --audit-level=high
+          npm run build
+
+  # ------------------------------------------------------------------
+  # 5. DESPLIEGUE CONTINUO A STAGING (PREPRODUCCIÓN)
+  # ------------------------------------------------------------------
+  deploy-staging:
+    name: Despliegue Firebase Staging
+    needs: [detect-changes, secret-scan, codeql-scan, test-and-audit]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Compilar modulos afectados para Staging
+        run: |
+          if [ "${{ needs.detect-changes.outputs.web_pasajero }}" = "true" ] \vert{}\vert{} [ "${{ inputs.deploy_all }}" = "true" ]; then
+            npm --prefix apps/web-pasajero ci && npm --prefix apps/web-pasajero run build
+          fi
+          if [ "${{ needs.detect-changes.outputs.web_conductor }}" = "true" ] \vert{}\vert{} [ "${{ inputs.deploy_all }}" = "true" ]; then
+            npm --prefix apps/web-conductor ci && npm --prefix apps/web-conductor run build
+          fi
+          if [ "${{ needs.detect-changes.outputs.functions }}" = "true" ] \vert{}\vert{} [ "${{ inputs.deploy_all }}" = "true" ]; then
+            npm --prefix functions ci && npm --prefix functions run build
+          fi
+
+      - name: Desplegar Hosting en Staging
+        if: ${{ needs.detect-changes.outputs.web_pasajero == 'true' || needs.detect-changes.outputs.web_conductor == 'true' || inputs.deploy_all }}
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: ${{ vars.FIREBASE_PROJECT_ID }}
+          channelId: live
+
+      - name: Desplegar Functions y Firestore Rules en Staging
+        if: ${{ needs.detect-changes.outputs.functions == 'true' || needs.detect-changes.outputs.rules == 'true' || inputs.deploy_all }}
+        run: |
+          npx firebase-tools deploy --only "functions,firestore:rules" --project "${{ vars.FIREBASE_PROJECT_ID }}"
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+  # ------------------------------------------------------------------
+  # 6. DESPLIEGUE CONTINUO A PRODUCCIÓN (CON APROBACIÓN MANUAL)
+  # ------------------------------------------------------------------
+  deploy-production:
+    name: Despliegue Firebase Produccion
+    needs: [detect-changes, secret-scan, codeql-scan, test-and-audit]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Compilar modulos afectados para Produccion
+        run: |
+          if [ "${{ needs.detect-changes.outputs.web_pasajero }}" = "true" ] \vert{}\vert{} [ "${{ inputs.deploy_all }}" = "true" ]; then
+            npm --prefix apps/web-pasajero ci && npm --prefix apps/web-pasajero run build
+          fi
+          if [ "${{ needs.detect-changes.outputs.web_conductor }}" = "true" ] \vert{}\vert{} [ "${{ inputs.deploy_all }}" = "true" ]; then
+            npm --prefix apps/web-conductor ci && npm --prefix apps/web-conductor run build
+          fi
+          if [ "${{ needs.detect-changes.outputs.functions }}" = "true" ] \vert{}\vert{} [ "${{ inputs.deploy_all }}" = "true" ]; then
+            npm --prefix functions ci && npm --prefix functions run build
+          fi
+
+      - name: Desplegar Hosting en Produccion
+        if: ${{ needs.detect-changes.outputs.web_pasajero == 'true' || needs.detect-changes.outputs.web_conductor == 'true' || inputs.deploy_all }}
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: ${{ vars.FIREBASE_PROJECT_ID }}
+          channelId: live
+
+      - name: Desplegar Functions y Firestore Rules en Produccion
+        if: ${{ needs.detect-changes.outputs.functions == 'true' || needs.detect-changes.outputs.rules == 'true' || inputs.deploy_all }}
+        run: |
+          npx firebase-tools deploy --only "functions,firestore:rules" --project "${{ vars.FIREBASE_PROJECT_ID }}"
