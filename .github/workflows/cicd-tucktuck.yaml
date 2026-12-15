@@ -38,16 +38,20 @@ jobs:
               - 'firebase.json'
 
   secret-scan:
-    name: Escaneo de secretos (Gitleaks)
+    name: Escaneo de secretos (Gitleaks OSS)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Ejecutar Gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Instalar y ejecutar Gitleaks open-source
+        run: |
+          set -euo pipefail
+          VERSION=$(curl -sSf https://api.github.com/repos/gitleaks/gitleaks/releases/latest | grep -oE '"tag_name": "v[^"]+"' | head -n1 | cut -d'"' -f4)
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/${VERSION}/gitleaks_${VERSION#v}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks detect --source . --log-opts="--all" --redact --exit-code 1
 
   codeql-scan:
     name: Escaneo de codigo SAST (CodeQL)
@@ -57,16 +61,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Inicializar CodeQL (JavaScript / TypeScript)
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: javascript-typescript
           queries: security-extended
 
       - name: Compilacion automatica para analisis
-        uses: github/codeql-action/autobuild@v3
+        uses: github/codeql-action/autobuild@v4
 
       - name: Ejecutar analisis CodeQL y subir resultados
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: "/language:javascript-typescript"
 
