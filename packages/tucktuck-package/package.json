@@ -1,0 +1,14 @@
+{
+  "name": "tucktuck-package",
+  "version": "1.0.0",
+  "description": "TuckTuck App package and utils functions",
+  "author": "jorge.tinoco",
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "dependencies": {
+    "jsonwebtoken": "^9.0.3"
+  }
+}
