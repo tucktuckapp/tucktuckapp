@@ -1,0 +1,107 @@
+name: CD - Master (Produccion)
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  detect-changes:
+    name: Detectar cambios
+    runs-on: ubuntu-latest
+    outputs:
+      functions: ${{ steps.filter.outputs.functions }}
+      rules: ${{ steps.filter.outputs.rules }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            functions:
+              - 'functions/**'
+            rules:
+              - 'firestore.rules'
+              - 'firebase.json'
+
+  secret-scan:
+    name: Escaneo de secretos (Gitleaks OSS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Instalar y ejecutar Gitleaks open-source
+        run: |
+          set -euo pipefail
+          VERSION=$(curl -sSf https://api.github.com/repos/gitleaks/gitleaks/releases/latest | grep -oE '"tag_name": "v[^"]+"' | head -n1 | cut -d'"' -f4)
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/${VERSION}/gitleaks_${VERSION#v}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks detect --source . --log-opts="--all" --redact --exit-code 1
+
+  codeql-scan:
+    name: Escaneo SAST (CodeQL)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - uses: github/codeql-action/autobuild@v4
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:javascript-typescript"
+
+  test-and-audit:
+    name: Pruebas, auditoria y build
+    needs: detect-changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Validar Cloud Functions
+        if: ${{ needs.detect-changes.outputs.functions == 'true' }}
+        working-directory: functions
+        run: |
+          npm ci
+          npm run lint --if-present
+          npm test --if-present
+          npm audit --audit-level=high || true
+          npm run build --if-present
+
+  deploy-master:
+    name: Desplegar a Firebase (Master)
+    needs: [detect-changes, secret-scan, codeql-scan, test-and-audit]
+    runs-on: ubuntu-latest
+    environment: master
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Instalar dependencias de functions
+        if: ${{ needs.detect-changes.outputs.functions == 'true' }}
+        working-directory: functions
+        run: npm ci
+      - name: Desplegar Functions y Rules en Master
+        if: ${{ needs.detect-changes.outputs.functions == 'true' || needs.detect-changes.outputs.rules == 'true' }}
+        env:
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [ -z "$FIREBASE_PROJECT_ID" ] || [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "Falta configurar FIREBASE_PROJECT_ID o FIREBASE_SERVICE_ACCOUNT"
+            exit 1
+          fi
+          echo "$FIREBASE_SERVICE_ACCOUNT" > /tmp/gcp-key.json
+          export GOOGLE_APPLICATION_CREDENTIALS=/tmp/gcp-key.json
+          npx firebase-tools deploy --only "functions:requirements,firestore:rules" --project "$FIREBASE_PROJECT_ID"
