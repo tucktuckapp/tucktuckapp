@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy_all:
-        description: "Forzar despliegue de functions y reglas de TuckTuckApp CI/CD"
+        description: "Forzar despliegue de functions y reglas de TuckTuckApp"
         type: boolean
         default: false      
         
