@@ -133,23 +133,23 @@ jobs:
           
 
   deploy-production:
-    name: Despliegue Firebase Staging
+    name: Despliegue Firebase Produccion
     needs: [detect-changes, secret-scan, codeql-scan, test-and-audit]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    environment: staging
+    environment: production
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
 
-      - name: Instalar dependencias de functions para Staging
+      - name: Instalar dependencias de functions para Produccion
         if: ${{ needs.detect-changes.outputs.functions == 'true' || inputs.deploy_all }}
         working-directory: functions
         run: npm ci
 
-      - name: Desplegar Functions y Firestore Rules en Staging
+      - name: Desplegar Functions y Firestore Rules en Produccion
         if: ${{ needs.detect-changes.outputs.functions == 'true' || needs.detect-changes.outputs.rules == 'true' || inputs.deploy_all }}
         env:
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
