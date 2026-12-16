@@ -95,49 +95,41 @@ jobs:
           npm run build --if-present
 
   deploy-staging:
-    name: Despliegue Firebase Staging
-    needs: [detect-changes, secret-scan, codeql-scan, test-and-audit]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
-    runs-on: ubuntu-latest
-    environment: staging
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-
-      - name: Instalar dependencias de functions para Staging
-        if: ${{ needs.detect-changes.outputs.functions == 'true' || inputs.deploy_all }}
-        working-directory: functions
-        run: npm ci
-
-      - name: Desplegar Functions y Firestore Rules en Staging
+   - name: Desplegar Functions y Firestore Rules en Staging
         if: ${{ needs.detect-changes.outputs.functions == 'true' || needs.detect-changes.outputs.rules == 'true' || inputs.deploy_all }}
-        run: |
-          npx firebase-tools deploy --only "functions:requirements,firestore:rules" --project "${{ vars.FIREBASE_PROJECT_ID }}"
         env:
-          GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [ -z "$FIREBASE_PROJECT_ID" ]; then
+            echo "Falta configurar la variable FIREBASE_PROJECT_ID"
+            exit 1
+          fi
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "Falta configurar el secret FIREBASE_SERVICE_ACCOUNT"
+            exit 1
+          fi
+          echo "$FIREBASE_SERVICE_ACCOUNT" > /tmp/gcp-key.json
+          export GOOGLE_APPLICATION_CREDENTIALS=/tmp/gcp-key.json
+          npx firebase-tools deploy --only "functions:requirements,firestore:rules" --project "$FIREBASE_PROJECT_ID"
 
   deploy-production:
-    name: Despliegue Firebase Produccion
-    needs: [detect-changes, secret-scan, codeql-scan, test-and-audit]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-
-      - name: Instalar dependencias de functions para Produccion
-        if: ${{ needs.detect-changes.outputs.functions == 'true' || inputs.deploy_all }}
-        working-directory: functions
-        run: npm ci
-
-      - name: Desplegar Functions y Firestore Rules en Produccion
+    - name: Desplegar Functions y Firestore Rules en Produccion
         if: ${{ needs.detect-changes.outputs.functions == 'true' || needs.detect-changes.outputs.rules == 'true' || inputs.deploy_all }}
-        run: |
-          npx firebase-tools deploy --only "functions:requirements,firestore:rules" --project "${{ vars.FIREBASE_PROJECT_ID }}"
         env:
-          GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          if [ -z "$FIREBASE_PROJECT_ID" ]; then
+            echo "Falta configurar la variable FIREBASE_PROJECT_ID"
+            exit 1
+          fi
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "Falta configurar el secret FIREBASE_SERVICE_ACCOUNT"
+            exit 1
+          fi
+          echo "$FIREBASE_SERVICE_ACCOUNT" > /tmp/gcp-key.json
+          export GOOGLE_APPLICATION_CREDENTIALS=/tmp/gcp-key.json
+          npx firebase-tools deploy --only "functions:requirements,firestore:rules" --project "$FIREBASE_PROJECT_ID"
