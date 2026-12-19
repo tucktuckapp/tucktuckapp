@@ -2,9 +2,9 @@ name: TuckTuckApp CI/CD (SAST + Seguridad + Pruebas + Firebase)
 
 on:
   pull_request:
-    branches: [main, staging]
+    branches: [master]
   push:
-    branches: [main, staging]
+    branches: [master]
   workflow_dispatch:
     inputs:
       deploy_all:
