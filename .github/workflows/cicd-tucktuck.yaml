@@ -10,9 +10,7 @@ on:
       deploy_all:
         description: "Forzar despliegue de functions y reglas de TuckTuckApp"
         type: boolean
-        default: false      
-        
-
+        default: false
 
 permissions:
   contents: read
@@ -48,10 +46,16 @@ jobs:
           fetch-depth: 0
 
       - name: Instalar y ejecutar Gitleaks open-source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          VERSION=$(curl -sSf https://api.github.com/repos/gitleaks/gitleaks/releases/latest | grep -oE '"tag_name": "v[^"]+"' | head -n1 | cut -d'"' -f4)
-          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/${VERSION}/gitleaks_${VERSION#v}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          VERSION=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            https://api.github.com/repos/gitleaks/gitleaks/releases/latest \
+            | grep -oE '"tag_name":\s*"v[^"]+"' | head -n1 | cut -d'"' -f4 || true)
+          VERSION="${VERSION:-v8.24.2}"
+          echo "Usando Gitleaks ${VERSION}"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/${VERSION}/gitleaks_${VERSION#v}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           /tmp/gitleaks detect --source . --log-opts="--all" --redact --exit-code 1
 
@@ -131,8 +135,6 @@ jobs:
           echo "$FIREBASE_SERVICE_ACCOUNT" > /tmp/gcp-key.json
           export GOOGLE_APPLICATION_CREDENTIALS=/tmp/gcp-key.json
           npx firebase-tools deploy --only "functions:requirements,firestore:rules" --project "$FIREBASE_PROJECT_ID"
-          
-          
 
   deploy-production:
     name: Despliegue Firebase Produccion
