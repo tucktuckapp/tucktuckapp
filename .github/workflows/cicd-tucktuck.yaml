@@ -1,4 +1,4 @@
-name: TuckTuckApp CI/CD (SAST + Seguridad + Pruebas + Firebase)
+name: TuckTuckApp CI/CD - Master (SAST + Seguridad + Pruebas + Firebase)
 
 on:
   pull_request:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy_all:
-        description: "Forzar despliegue de functions y reglas de TuckTuckApp"
+        description: "Forzar validacion y despliegue de functions y reglas"
         type: boolean
         default: false
 
@@ -44,7 +44,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
       - name: Instalar y ejecutar Gitleaks open-source
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -54,7 +53,6 @@ jobs:
             https://api.github.com/repos/gitleaks/gitleaks/releases/latest \
             | grep -oE '"tag_name":\s*"v[^"]+"' | head -n1 | cut -d'"' -f4 || true)
           VERSION="${VERSION:-v8.24.2}"
-          echo "Usando Gitleaks ${VERSION}"
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/${VERSION}/gitleaks_${VERSION#v}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           /tmp/gitleaks detect --source . --log-opts="--all" --redact --exit-code 1
@@ -65,16 +63,13 @@ jobs:
     steps:
       - name: Checkout del repositorio
         uses: actions/checkout@v4
-
       - name: Inicializar CodeQL (JavaScript / TypeScript)
         uses: github/codeql-action/init@v4
         with:
           languages: javascript-typescript
           queries: security-extended
-
       - name: Compilacion automatica para analisis
         uses: github/codeql-action/autobuild@v4
-
       - name: Ejecutar analisis CodeQL y subir resultados
         uses: github/codeql-action/analyze@v4
         with:
@@ -89,7 +84,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-
       - name: Validar Cloud Functions (Lint + Tests + Audit + Build)
         if: ${{ needs.detect-changes.outputs.functions == 'true' || inputs.deploy_all }}
         working-directory: functions
@@ -100,72 +94,30 @@ jobs:
           npm audit --audit-level=high || true
           npm run build --if-present
 
-  deploy-staging:
-    name: Despliegue Firebase Staging
+  deploy-master:
+    name: Despliegue Firebase Master
     needs: [detect-changes, secret-scan, codeql-scan, test-and-audit]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
-    environment: staging
+    environment: master
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-
-      - name: Instalar dependencias de functions para Staging
+      - name: Instalar dependencias de functions para Master
         if: ${{ needs.detect-changes.outputs.functions == 'true' || inputs.deploy_all }}
         working-directory: functions
         run: npm ci
-
-      - name: Desplegar Functions y Firestore Rules en Staging
+      - name: Desplegar Functions y Firestore Rules en Master
         if: ${{ needs.detect-changes.outputs.functions == 'true' || needs.detect-changes.outputs.rules == 'true' || inputs.deploy_all }}
         env:
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
-          if [ -z "$FIREBASE_PROJECT_ID" ]; then
-            echo "Falta configurar la variable FIREBASE_PROJECT_ID"
-            exit 1
-          fi
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
-            echo "Falta configurar el secret FIREBASE_SERVICE_ACCOUNT"
-            exit 1
-          fi
-          echo "$FIREBASE_SERVICE_ACCOUNT" > /tmp/gcp-key.json
-          export GOOGLE_APPLICATION_CREDENTIALS=/tmp/gcp-key.json
-          npx firebase-tools deploy --only "functions:requirements,firestore:rules" --project "$FIREBASE_PROJECT_ID"
-
-  deploy-production:
-    name: Despliegue Firebase Produccion
-    needs: [detect-changes, secret-scan, codeql-scan, test-and-audit]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-
-      - name: Instalar dependencias de functions para Produccion
-        if: ${{ needs.detect-changes.outputs.functions == 'true' || inputs.deploy_all }}
-        working-directory: functions
-        run: npm ci
-
-      - name: Desplegar Functions y Firestore Rules en Produccion
-        if: ${{ needs.detect-changes.outputs.functions == 'true' || needs.detect-changes.outputs.rules == 'true' || inputs.deploy_all }}
-        env:
-          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: |
-          set -euo pipefail
-          if [ -z "$FIREBASE_PROJECT_ID" ]; then
-            echo "Falta configurar la variable FIREBASE_PROJECT_ID"
-            exit 1
-          fi
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
-            echo "Falta configurar el secret FIREBASE_SERVICE_ACCOUNT"
+          if [ -z "$FIREBASE_PROJECT_ID" ] || [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "Falta configurar FIREBASE_PROJECT_ID o FIREBASE_SERVICE_ACCOUNT"
             exit 1
           fi
           echo "$FIREBASE_SERVICE_ACCOUNT" > /tmp/gcp-key.json
